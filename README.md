@@ -2,48 +2,95 @@
 
 ## Project Summary
 
-Pinnacle-Configuration is an on-device configuration service for the Pinnacle Yocto and embedded-Linux platform.
-
-The Rust workspace contains `webconfig-engine` and `webconfigd`:
-
-- The engine owns the configuration store, schema and board-manifest loading, validation, system appliers, alerts, monitoring, and rollback state.
-- `webconfigd` is an Axum HTTP daemon using a current-thread Tokio runtime, rustls TLS, authentication, CSRF protection, section APIs, and server-sent events.
-- The `frontend` directory is a build-free vanilla JavaScript UI that renders forms from JSON schemas.
-
-Board data is separated from executable code in `board-manifests/pinnacle.json`, with `generic.yaml` as fallback. `schemas` contains application schemas.
-
-`meta-webconfig` packages the daemon, static assets, schemas, manifest, and hardened service into a Yocto layer. API, schema-format, and board-manifest documentation accompany a production-readiness plan.
-
-The Makefile defines debug and release builds, fake-sysroot tests, linting, formatting, vendoring, cross-target builds, and a temporary development run. `rust-toolchain.toml` pins the toolchain and the release profile targets a small stripped binary.
-
-Real and mock backends include RAUC and zbus integration boundaries, but source evidence does not prove operation on a physical board or production identity deployment.
-
-The fake-sysroot harness is the meaningful automated boundary. Cross-compilation and offline vendoring are configured rather than independently verified here.
-
-Treat schema coverage, board manifests, certificates, and backend availability as deployment inputs.
+Pinnacle-Configuration is an on-device configuration service for Pinnacle Yocto and embedded-Linux systems. It is written in C++17 with two principal concerns: the engine library (`engine/`) owns configuration state, schemas, board manifests, system appliers, monitoring, alerts, and persistence; the `webconfigd` daemon (`daemon/`, built on Drogon) exposes the HTTP service, authentication, CSRF protection, section APIs, and server-sent events. The frontend is vanilla JavaScript and is served without a Node build step. JSON schemas drive forms and validation, while `board-manifests/pinnacle.json` supplies board-specific data and a generic fallback supports other environments. The repository also contains a Yocto layer that packages the daemon, static assets, schemas, manifest, and hardened service unit into an image. Existing documentation describes a fake-sysroot harness so RAUC and systemd D-Bus interactions can be replaced by mocks during host tests; this makes the project testable without physical hardware, but does not prove production integration. The Makefile is the documented entry point for debug and release builds, tests, linting, formatting, and a fake-sysroot run. Everything builds inside Docker, so a host needs only make and Docker. The flagship safety behavior is provisional network configuration with a commit/confirm window and automatic rollback if connectivity is not confirmed. This README summarizes repository evidence rather than claiming that a device, TLS certificate, role flow, rollback, or Yocto image has been manually exercised. Consult `docs/` for API, schema, board-manifest, and readiness details.
 
 ## Feature Status
 
 | # | Name / Description | Implemented? | Test Coverage? | Manual Test |
 |---:|---|---|---|---|
-| 1 | Rust configuration engine and JSON-backed store | Yes | Engine tests are wired through `make test` | [ ] Manual verification required |
-| 2 | Schema-driven validation and vanilla-JS forms | Yes | Schema and HTTP integration coverage; browser coverage is limited | [ ] Manual verification required |
-| 3 | TLS HTTP daemon with authenticated, CSRF-protected APIs | Yes | Fake-sysroot HTTP tests; production identity is not exercised | [ ] Manual verification required |
-| 4 | Network commit/confirm rollback safety net | Yes | Automated harness exists; target reconnect and timeout need validation | [ ] Manual verification required |
-| 5 | Board manifests and generic fallback | Yes | Manifest/schema files exist; all boards are not verified | [ ] Manual verification required |
-| 6 | Yocto packaging and cross-target definitions | Partial | Makefile and layer recipes exist; image integration is unverified | [ ] Manual verification required |
-| 7 | Alerts, monitoring, logs, services, updates, and I/O | Partial | Code and schemas exist; backend availability varies | [ ] Manual verification required |
+| 1 | CMake build in Docker | Implemented | `make build`, `make test`, `make lint` | [ ] Manual verification required |
+| 2 | Configuration store (SQLite `config.db`) | Implemented | Engine tests | [ ] Manual verification required |
+| 3 | Schema-driven frontend forms and validation | Implemented | Schema/API tests present by layout; coverage unknown | [ ] Manual verification required |
+| 4 | Board manifest loading with Pinnacle and generic data | Implemented | Manifest parsing coverage unknown | [ ] Manual verification required |
+| 5 | Drogon daemon and section REST APIs | Implemented | HTTP tests against a fake sysroot | [ ] Manual verification required |
+| 6 | TLS serving | Implemented | Automated coverage not confirmed | [ ] Manual verification required |
+| 7 | Authentication, roles, and CSRF protection | Implemented | Dedicated breadth unknown | [ ] Manual verification required |
+| 8 | SSE monitoring/alert/event delivery | Partial | Integration coverage not confirmed | [ ] Manual verification required |
+| 9 | Provisional network changes with rollback window | Implemented | Test presence requires review | [ ] Manual verification required |
+| 10 | RAUC and systemd D-Bus real and fake backends | Partial | Fake-sysroot documented; real backend unverified | [ ] Manual verification required |
+| 11 | Yocto packaging layer and hardened unit | Implemented | BitBake build not verified | [ ] Manual verification required |
+| 12 | arm64 and armv7 images | Partial | Emulated buildx builds not run | [ ] Manual verification required |
 
 ## Tests and Commands
 
 ```bash
 make build
 make test
+make test-sanitize
 make lint
-make cross
+make run
 ```
+
+The documented validation gate is `make build && make test && make lint`. See [PORTING.md](PORTING.md) for the Rust-to-C++ port and its known differences.
 
 ## Limitations
 
-- Automated tests run without hardware.
-- Real zbus/RAUC services, board schemas, TLS certificates, and rollback behavior require deployment validation.
+No physical board, browser role flow, TLS deployment, rollback timeout, RAUC update, or Yocto image was manually verified.
+
+## What it is
+
+A field engineer or operator points a browser at the device
+(`https://<device>:8443`) and configures system identity, networking, services,
+updates, monitoring, logs, alerts, security and I/O, behind authenticated,
+role-based access. Network changes are provisional until confirmed.
+
+- One daemon (`webconfigd`), state in SQLite, TLS by default.
+- Vanilla JS frontend, no build step.
+- Schema-driven forms: a new setting is a schema file, no UI code.
+- Real system backends on a device, mocks on a fake sysroot.
+
+## Repository layout
+
+```
+engine/            C++ library: config store, appliers, schema, manifest, users, alerts
+daemon/            webconfigd: Drogon transport, sessions, CSRF, TLS, APIs, SSE, timers
+tests/             GoogleTest suites for both
+frontend/          vanilla JS
+schemas/           *.schema.json
+board-manifests/   pinnacle.json and the generic.yaml fallback
+docker/            build and runtime images
+```
+
+## Building
+
+Needs make and Docker (user in the `docker` group); no sudo.
+
+```bash
+make setup           # check Docker, install the buildx plugin if missing
+make build           # production image pinnacle-webconfigd
+make test            # tests, fake sysroot, no hardware
+make test-sanitize   # tests under ASan and UBSan
+make lint            # cppcheck and clang-format
+make fmt             # format sources
+make run             # run the image, state in ./data
+make run-mock        # run against a throw-away fake sysroot
+```
+
+## Environment
+
+`WEBCONFIG_PORT` (8443), `WEBCONFIG_PLAIN_PORT` (8080; 80 on the target),
+`WEBCONFIG_PLAIN_HTTP` (`1` serves the UI there instead of redirecting; set on
+the target), `WEBCONFIG_DATA_DIR`
+(`/data`), `WEBCONFIG_STATIC_DIR`, `WEBCONFIG_SYSROOT`, `WEBCONFIG_HOSTNAME`,
+`WEBCONFIG_PLATFORM`, `WEBCONFIG_LOG` (`RUST_LOG` is still read).
+
+## Deploying (Yocto)
+
+The recipes live in [meta-pinnacle](https://github.com/soccentric-pinnacle/meta-pinnacle)
+(`recipes-apps/webconfig`), including the systemd unit, environment file and
+polkit rule. The polkit rule's service list must match `service_allowlist` in
+`board-manifests/pinnacle.json`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
